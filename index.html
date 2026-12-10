@@ -24,16 +24,20 @@
     <div id="app"></div>
 
     <!-- =====================================================================
-         扩展自己的界面：全部静态声明在这里，脚本只负责把它们"搬"到原版界面
-         对应的位置上（操作栏进画面那一列、状态行接在画面下方、两个按钮进侧栏），
-         不新建任何节点，样式也沿用原版观感。
+         扩展自己的界面：全部静态声明在这里。位置由原版 index.js 渲染出来的
+         停靠位决定（画面列里的 #wvb-dock），脚本只把节点放进去，
+         不做定位计算，也不新建节点，样式沿用原版观感。
+         侧栏的「网页浏览」「设置」不在这里：它们由 index.js 的按钮数组渲染，
+         与原生按钮同级并列。
          ===================================================================== -->
 
-    <!-- ===== 屏幕上方操作栏：默认隐藏，连上手机或进入网页浏览模式后显示 ===== -->
+    <!-- ===== 操作栏：贴在屏幕底边（画面下沿、状态行上方），默认隐藏 ===== -->
     <div id="wvb-bar" role="toolbar" aria-label="网页浏览工具条">
-        <input id="wvb-kbd" class="wvb-input" type="text" placeholder="在此输入，直接进手机" autocomplete="off" spellcheck="false" />
+        <input id="wvb-kbd" class="wvb-input" type="text" placeholder="在此输入，直接进手机" autocomplete="off" spellcheck="false" autofocus />
         <button id="wvb-cp" class="wvb-btn" type="button" title="把手机当前选中的文字复制到电脑（Ctrl+C）">复制</button>
         <button id="wvb-ps" class="wvb-btn" type="button" title="把电脑剪贴板粘贴到手机（Ctrl+V）">粘贴</button>
+        <button id="wvb-ime" class="wvb-btn" type="button" title="始终使用手机端的 ADBKeyboard（点一下切换）" data-on="0">ADB 键盘</button>
+        <button id="wvb-rot" class="wvb-btn" type="button" title="把手机切到横屏 / 竖屏（镜像模式）">竖屏</button>
 
         <button id="wvb-back" class="wvb-btn wvb-btn--icon" type="button" title="后退">←</button>
         <button id="wvb-fwd" class="wvb-btn wvb-btn--icon" type="button" title="前进">→</button>
@@ -49,7 +53,7 @@
         <button id="wvb-close" class="wvb-btn wvb-btn--danger" type="button">关闭</button>
     </div>
 
-    <!-- ===== 状态行：贴在画面下沿，高度固定，文字变化不引起重排 ===== -->
+    <!-- ===== 状态行：紧接在操作栏下面，高度固定，文字变化不引起重排 ===== -->
     <div id="wvb-status" role="status" aria-live="polite"></div>
 
     <!-- ===== 设置弹窗 ===== -->
@@ -80,15 +84,16 @@
             </div>
 
             <div class="wvb-sec">剪贴板</div>
-            <div class="wvb-line"><span class="wvb-lab">手机 ↔ 电脑</span>
-                <input id="wvb-clipboard" type="checkbox" /><span class="wvb-hint">自动同步 + Ctrl+C / Ctrl+V</span>
+            <div class="wvb-line"><span class="wvb-lab">手机 → 电脑</span>
+                <input id="wvb-clipboard" type="checkbox" /><span class="wvb-hint">复制后自动进电脑</span>
             </div>
+            <div class="wvb-note">手机复制的内容会自动同步到电脑剪贴板。<b>电脑 → 手机不走剪贴板</b>：Android 10 起系统只允许前台应用写剪贴板，电脑这一侧没有这个权限，写进去也会被系统拒绝。要粘到手机请用 <b>Ctrl+V</b> 或工具条上的「粘贴」，扩展会把电脑剪贴板直接打进手机输入框（等同打字），效果和粘贴一致。</div>
 
-            <div class="wvb-sec">中文输入（镜像模式）</div>
-            <div class="wvb-line"><span class="wvb-lab">输入法自动切换</span>
-                <input id="wvb-imeauto" type="checkbox" /><span class="wvb-hint">聚焦启用 / 失焦切回</span>
+            <div class="wvb-sec">输入法</div>
+            <div class="wvb-line"><span class="wvb-lab">默认启用 ADBKeyboard</span>
+                <input id="wvb-imeon" type="checkbox" /><span class="wvb-hint">连上就切过去并保持</span>
             </div>
-            <div class="wvb-note">需要手机装 ADBKeyboard，且不要把它设成日常输入法：打开本项后，光标一进入"在此输入，直接进手机"输入框，扩展就把手机切到 ADBKeyboard；离开输入框立刻切回你原来的输入法。Android 16 必须用 v2.5-dev，2.4-dev 收不到广播。</div>
+            <div class="wvb-note">打开后扩展在连接时把手机切到 ADBKeyboard 并一直保持（与工具条上的「ADB 键盘」开关是同一个状态），关掉会还回你原来的输入法。它没有候选词，日常打字仍建议切回自己的输入法。Android 16 必须用 v2.5-dev，2.4-dev 收不到广播。</div>
 
             <div class="wvb-sec">手机浏览器</div>
             <div class="wvb-line"><span class="wvb-lab">用哪个</span>
@@ -114,6 +119,15 @@
             <div class="wvb-line"><span class="wvb-lab">自动横屏</span><input id="wvb-landscape" type="checkbox" /></div>
             <div class="wvb-line"><span class="wvb-lab">自动全屏</span><input id="wvb-immersive" type="checkbox" /><span class="wvb-hint">隐藏手机状态栏</span></div>
             <div class="wvb-line"><span class="wvb-lab">桌面版网页</span><input id="wvb-desktop" type="checkbox" /><span class="wvb-hint">强制桌面 UA</span></div>
+
+            <div class="wvb-sec">页面排布</div>
+            <div class="wvb-line"><span class="wvb-lab">方向</span>
+                <select id="wvb-dir">
+                    <option value="left">居左（侧栏、画面在左侧）</option>
+                    <option value="right">居右（各窗格反向排列）</option>
+                </select>
+            </div>
+            <div class="wvb-note">居右时按居左的反向顺序排：文件面板在最左，手机画面在中间，侧栏在最右。保存后立即生效，不影响投屏与操作。</div>
 
             <div class="wvb-sec">页面缩放</div>
             <div class="wvb-line"><span class="wvb-lab">默认缩放</span>
@@ -149,14 +163,8 @@
         </div>
     </div>
 
-    <!-- ===== 侧栏两个按钮：静态节点，连上手机后搬进原版侧栏那一列 ===== -->
-    <button id="wvb-side-browser" data-wvb-btn="browser" type="button" title="网页浏览（镜像显示，走手机网络）" aria-label="网页浏览">
-        <span class="wvb-side-ico"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M3.6 9h16.8M3.6 15h16.8M12 3c2.5 2.6 2.5 15.4 0 18M12 3c-2.5 2.6-2.5 15.4 0 18"/></svg></span>
-    </button>
-    <button id="wvb-side-settings" data-wvb-btn="settings" type="button" title="设置（监听目录、剪贴板、下载、输入法）" aria-label="设置">
-        <span class="wvb-side-ico"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor"><circle cx="12" cy="12" r="3.2"/><path stroke-linecap="round" d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a1.9 1.9 0 1 1-2.7 2.7l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a1.9 1.9 0 1 1-3.8 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a1.9 1.9 0 1 1-2.7-2.7l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a1.9 1.9 0 1 1 0-3.8h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a1.9 1.9 0 1 1 2.7-2.7l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a1.9 1.9 0 1 1 3.8 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a1.9 1.9 0 1 1 2.7 2.7l-.1.1a1.6 1.6 0 0 0-.3 1.8V9a1.6 1.6 0 0 0 1.5 1H21a1.9 1.9 0 1 1 0 3.8h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg></span>
-    </button>
-
+    <!-- adb-clip：读手机剪贴板的兜底通道（普通脚本，必须在 webview.js 之前加载） -->
+    <script src="/assets/adbclip.js"></script>
     <script type="module" src="/assets/webview.js"></script>
 </body>
 

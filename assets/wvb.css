@@ -1,9 +1,8 @@
 /* wvb.css — 扩展自带界面的样式。
  *
- * 界面本体写在 index.html 里（静态节点），脚本只负责把它们停靠到原版界面里：
- *   #wvb-bar    搬进"画面那一列"，作为第一条子节点（把画面上沿往下顶一点）
- *   #wvb-status 接在画面块正下方，高度固定，只换文字
- *   #wvb-side-* 搬进原版侧栏按钮所在的那一列
+ * 界面本体写在 index.html 里（静态节点），位置由原版 index.js 渲染出来的停靠位决定：
+ *   #wvb-dock  画面列里、画面块正下方 → 依次放操作栏和状态行（屏幕底边）
+ * 侧栏的「网页浏览」「设置」不在这里声明：它们是原版按钮数组里的两项，和原生按钮同级。
  * 所以这里不需要 fixed 定位，尺寸与位置全部交给原版的布局容器。
  */
 
@@ -19,7 +18,127 @@
   --wvb-z: 2147483000;
 }
 
-/* ---------- 屏幕上方操作栏 ---------- */
+/* ---------- 页面排布方向：居右 = 居左的反向顺序 ----------
+   原版的两个 flex 容器（外层：画面组 / 使用说明 / 文件面板；内层：侧栏 / 画面）
+   由 index.js 按方向渲染出 wvb-dir-right，这里只负责"反向排列"。
+   纯 CSS 反向，不搬节点、不重排 DOM，触摸坐标仍按 getBoundingClientRect 算。 */
+.wvb-dir-right {
+  flex-direction: row-reverse;
+}
+
+/* 反向之后侧栏跑到画面右边，原来的 mr-2 会落在靠外的一侧，改成左边留白 */
+.wvb-dir-right aside {
+  margin-right: 0;
+  margin-left: 0.5rem;
+}
+
+/* 居右下侧栏贴在最右边，而原版按钮的提示气泡是 `left-full` 往右展开的：
+   气泡本身 146px 宽，虽然是 invisible（不可见但仍占布局），却实实在在撑出
+   153px 横向滚动条 —— 这是"居右还有横向滚动条"的真凶（真机实测 scrollWidth 1183 / clientWidth 1030）。
+   把气泡翻到左边展开即可，hover 提示照常显示。 */
+.wvb-dir-right aside [class*="left-full"] {
+  left: auto;
+  right: 100%;
+}
+
+.wvb-dir-right aside [class*="left-[-3px]"] {
+  left: auto;
+  right: -3px;
+}
+
+/* ---------- 横向自适应（居左居右同一套） ----------
+   画面宽度由脚本按"可用空间"算（window.__wvbAvailW/H），这部分见 webview.js 的 availBox。
+   下面三条是另外几个溢出源，都是真机 + 真实画布下量出来的：
+
+   ① 原版「上传文件」用的隐藏 <input type=file> 是 absolute + width:327px，
+      居右（row-reverse）时它被摆到右边界外 258px，把整页撑出横向滚动条。
+      fixed 定位不参与滚动区域计算，1px 也不影响它被 .click() 调起。
+   ② 页面外层容器带 pb-20（80px 底部留白）。连上手机后"头部 + 画面 + 操作栏 + 状态行"
+      已经占满视口，这 80px 就变成一条多余的纵向滚动条（实测 sh 650 / ch 642）。
+   ③ 文件管理器的表格最小宽度比面板宽（面板 642、内容 911），会撑破整页。
+      改成 table-layout: fixed + 列内容省略，各列按比例分面板宽度；面板自己纵向滚动。
+      这样不需要横向滚动条，也不裁内容。 */
+#app input[type="file"] {
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+}
+
+#app .pb-20 {
+  padding-bottom: 0 !important;
+}
+
+#app .flex > div[class*="lg:px-8"] {
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* 面板里每一层都不要用 min-content 撑宽，否则 table-layout: fixed 拿不到确定的父宽。
+   原版中间一层是 `inline-block`（宽度由内容撑开），必须显式给 100%，否则表格
+   会按自己的 min-content 长到 636px、比面板（562）还宽，操作列被裁到面板外。 */
+#app .flex > div[class*="lg:px-8"] div {
+  min-width: 0;
+}
+
+#app .flex > div[class*="lg:px-8"] .inline-block {
+  width: 100%;
+  max-width: 100%;
+}
+
+#app .flex > div[class*="lg:px-8"] .min-w-max {
+  min-width: 0 !important;
+  max-width: 100%;
+}
+
+#app .flex > div[class*="lg:px-8"] table {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 0 !important;
+}
+
+/* 列宽按比例：名称吃掉剩余空间，时间 / 大小按百分比，最后一列（操作）固定 76px ——
+   两个 24px 图标加间距正好放得下。不按比例的话操作列会被压到 37px，图标被裁掉点不到。 */
+/* 原版第一列表头带 Tailwind 的 w-96（= 384px 固定宽），会把整张表顶到 496px，
+   剩下两列只剩 21 / 15px。第一列改成 auto 吃剩余空间，其余按比例/固定分配。 */
+#app .flex > div[class*="lg:px-8"] thead th:nth-child(1) { width: auto !important; }
+#app .flex > div[class*="lg:px-8"] thead th:nth-child(2) { width: 20% !important; }
+#app .flex > div[class*="lg:px-8"] thead th:nth-child(3) { width: 14% !important; }
+#app .flex > div[class*="lg:px-8"] thead th:nth-child(4) { width: 76px !important; }
+
+/* 省略号只加在文字列上；操作列要保持完整可见 */
+#app .flex > div[class*="lg:px-8"] th,
+#app .flex > div[class*="lg:px-8"] td {
+  white-space: nowrap;
+}
+
+#app .flex > div[class*="lg:px-8"] th:nth-child(-n+3),
+#app .flex > div[class*="lg:px-8"] td:nth-child(-n+3) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#app .flex > div[class*="lg:px-8"] td:nth-child(4) {
+  overflow: visible;
+}
+
+/* ---------- 停靠位：原版渲染，扩展往里放节点 ----------
+   顺序就是屏幕底边的上下关系：画面 → 操作栏 → 状态行。
+   竖排 + 占满画面列宽度，其余都交给子元素自己。 */
+.wvb-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---------- 操作栏：贴在画面下沿（屏幕底边），状态行在它下面 ---------- */
 #wvb-bar {
   position: relative;
   z-index: 2;
@@ -30,7 +149,7 @@
   gap: 4px;
   width: 100%;
   min-height: var(--wvb-bar-h);
-  margin: 0 0 4px;
+  margin: 4px 0 0;
   padding: 5px 6px;
   background: #fff;
   border: 1px solid #e5e7eb;
@@ -147,13 +266,16 @@
   background: #f9fafb;
 }
 
-/* ---------- 状态行：接在画面下方，高度固定，只换文字 ---------- */
+/* ---------- 状态行：接在操作栏下面，高度固定，只换文字 ----------
+   width:0 + min-width:100% 是刻意的：铺满，但不参与画面列（min-w-max）的
+   宽度测量 —— 否则一句长提示会把整列（连带画面）一起撑宽。 */
 #wvb-status {
   position: relative;
   z-index: 1;
   display: none;
   flex: 0 0 auto;
-  width: 100%;
+  width: 0;
+  min-width: 100%;
   height: var(--wvb-status-h);
   line-height: var(--wvb-status-h);
   padding: 0 8px;
@@ -182,65 +304,26 @@
   color: var(--wvb-danger);
 }
 
-/* ---------- 侧栏两个按钮 ----------
-   外观照原版侧栏按钮：py-1 px-1 + 24px 图标 + rounded，
-   text-gray-500 / hover:bg-gray-400 / 选中 bg-gray-300。
-   搬进侧栏之前先藏着，免得在页面底部露一下。 */
-
-[data-wvb-btn] {
-  display: none;
-  padding: 4px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: #6b7280;
-  cursor: pointer;
-  line-height: 0;
-  transition: background-color 0.12s ease, color 0.12s ease;
+/* 降级提示：能用，但不是预期的通道（比如 ADB 键盘没就绪，英文退回了镜像通道） */
+#wvb-status[data-tone="warn"] {
+  color: #b45309;
 }
 
-aside [data-wvb-btn] {
-  display: block;
+/* ---------- 侧栏「网页浏览」的"切换中"态 ----------
+   外观、悬停、tooltip、选中态全部由原版按钮循环渲染（class + on ref），这里不复制第二套样式；
+   只给正在切换的那一刻补一个呼吸态，按钮仍可点（点了就是改主意）。 */
+aside [data-wvb-name][data-pending="1"] {
+  cursor: progress;
+  animation: wvb-switch-pulse 1.1s ease-in-out infinite;
 }
 
-aside [data-wvb-btn]:hover {
-  color: #1f2937;
-  background: #9ca3af;
-}
-
-aside [data-wvb-btn]:focus-visible {
-  outline: 2px solid rgba(13, 148, 136, 0.45);
-  outline-offset: 1px;
-}
-
-aside [data-wvb-btn][data-on="1"] {
-  color: #1f2937;
-  background: #d1d5db;
-}
-
-.wvb-side-ico,
-.wvb-side-ico svg {
-  display: block;
-  width: 24px;
-  height: 24px;
-}
-
-/* 原版侧栏是分两批渲染的（先 5 个、后 2 个）。扩展的两个按钮没到位之前整列先
-   不显示，避免"5 个先出来、2 个后补上"的跳动；1.2 秒后无论如何都放出来，
-   防止注入失败时侧栏一直是空的。 */
-aside > div:has(> button:not([data-wvb-btn])) {
-  visibility: hidden;
-  animation: wvb-side-in 0s linear 1.2s forwards;
-}
-
-aside > div:has(> button[data-wvb-btn]) {
-  visibility: visible;
-  animation: none;
-}
-
-@keyframes wvb-side-in {
-  to {
-    visibility: visible;
+@keyframes wvb-switch-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.95;
   }
 }
 

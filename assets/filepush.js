@@ -61,7 +61,7 @@ async function writeInto(sink, stream) {
   }
 }
 
-export function createFilePusher({ shell, say, probe, ready, device, fmOpen, fmPath, onFilePaste }) {
+export function createFilePusher({ shell, say, probe, ready, device, fmOpen, fmPath, onFilePaste, onPushed }) {
   let chain = Promise.resolve();
   let installed = false;
 
@@ -210,7 +210,7 @@ export function createFilePusher({ shell, say, probe, ready, device, fmOpen, fmP
         if (got >= 0 && f.size > 0 && got !== f.size) {
           throw new Error(`写入大小不一致（${got}/${f.size}）`);
         }
-        ok.push(t.path);
+        ok.push({ path: t.path, size: f.size });
         if (t.renamed) {
           renamed.push(`${label} → ${t.name}`);
           probe(`push ok(renamed) ${t.path} ${f.size}`);
@@ -224,10 +224,21 @@ export function createFilePusher({ shell, say, probe, ready, device, fmOpen, fmP
       }
     }
 
+    // 先把"这些是我推上去的"记下来，再刷媒体库。
+    // 顺序很重要：媒体库扫描会改动 mtime/大小，而下载监听只要看到"新文件"就会取回，
+    // 不先登记的话，粘贴到 /sdcard/Download 的文件会被当成手机下载再传回浏览器一次。
+    if (ok.length && onPushed) {
+      try {
+        onPushed(ok);
+      } catch (e) {
+        probe("onPushed fail " + (e && e.message));
+      }
+    }
+
     // 媒体库刷新：整批写完再做，一次扫完；扫不动再逐文件广播
     if (ok.length) {
       const vol = await scanVolume();
-      if (!vol) for (const p of ok) await scanFile(p);
+      if (!vol) for (const p of ok) await scanFile(p.path);
     }
 
     if (!fails.length) {

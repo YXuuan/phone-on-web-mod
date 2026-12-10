@@ -1330,7 +1330,7 @@ function syncPortraitWidth() {
 // 按钮文字里带 "File Manager"，展开时类名会变成 bg-gray-300 text-gray-800
 function sideButton(label) {
   return [...document.querySelectorAll("aside button")].find(
-    (b) => !b.hasAttribute("data-wvb-btn") && (b.textContent || "").indexOf(label) >= 0
+    (b) => (b.textContent || "").indexOf(label) >= 0
   );
 }
 

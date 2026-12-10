@@ -2508,27 +2508,33 @@ function withTimeout(p, ms, label) {
 }
 
 // ---------- 屏幕显示 / 锁屏 ----------
-// 「Toggle Screen Display」的语义是"只关手机屏幕"：显示面板断电/熄屏，设备仍是 Awake，
-// 不锁屏、不睡眠，唤醒后停在原来的界面 —— 这正是原版 setScreenPowerMode 的意图。有两条通道：
-//   ① 显示面板电源（scrcpy setScreenPowerMode，走控制流）：只切面板，Android 的
-//      wakefulness 保持 Awake，keyguard 不会出现，唤醒即回原界面。首选。
-//   ② 系统电源事件（SLEEP / WAKEUP）：只有 ① 不可用时（兼容投屏没有 scrcpy 控制流）才用。
-//      它是真正的睡眠，锁屏策略由手机自己决定，属于兜底而不是主路径。
-// ① 唯一的副作用：面板关掉的这段时间里，前台 Activity 会被 pause，MIUI 桌面的图标层
-// 可能停在未重绘的状态，唤醒后是一屏空桌面。所以关屏前、唤醒后各补一次"如果前台是桌面
-// 就发一次 HOME"—— HOME 是幂等的，launcher 只是重新 resume 重绘，不会重启、不会清数据。
+// 「Toggle Screen Display」= 只关手机屏幕：切显示面板（scrcpy setScreenPowerMode 10,0 / 10,2），
+// 不睡眠、不锁屏，也不碰前台界面 —— 不发 HOME、不发返回键，用户原来停在哪个应用就还在哪儿。
+// 这里有一个必须记住的事实：面板被单独关掉时 PowerManager 并不知道（wakefulness 仍是 Awake，
+// dumpsys 依旧报 Display Power: state=ON），所以**不能用它来判断"我们关过没有"**，否则
+// 第二次点击会再算成"关"，永远点不回来。开关状态以最后一次真正下发的值为准（panelOn），
+// 系统电源状态只用于兜底路径和"这期间是不是真的睡过去了"。
 // 「锁屏」是独立按钮，只发电源键，语义就是"锁定设备"。
-async function displayIsOn() {
+let panelOn = null; // null = 本次连接还没切过面板
+
+// 系统层状态：display 是 PowerManager 的显示请求，awake 是 wakefulness。
+async function powerState() {
   try {
     const out = String(await shell("dumpsys power | grep -E 'Display Power|mWakefulness='", SWITCH_CMD_MS));
     const d = out.match(/Display Power:\s*state=(\w+)/i);
-    if (d) return d[1].toUpperCase() === "ON";
     const w = out.match(/mWakefulness=(\w+)/);
-    if (w) return /^(Awake|Waking)$/i.test(w[1]);
+    return {
+      display: d ? d[1].toUpperCase() === "ON" : null,
+      awake: w ? /^(Awake|Waking)$/i.test(w[1]) : null,
+    };
   } catch (e) {
     probe("display state fail " + (e && e.message));
+    return { display: null, awake: null };
   }
-  return null; // null = 问不出来，由调用方按"当前是亮的"处理
+}
+
+async function displayIsOn() {
+  return (await powerState()).display;
 }
 
 // 面板通道：交给原版组件实例里的 wvbPanelPower（它持有 scrcpy 控制流）。
@@ -2537,49 +2543,38 @@ async function panelPower(on) {
   const pe = window.__pe;
   if (!pe || typeof pe.wvbPanelPower !== "function") return null;
   try {
-    return await pe.wvbPanelPower(!!on);
+    const r = await pe.wvbPanelPower(!!on);
+    if (r === true) panelOn = !!on;
+    return r;
   } catch (e) {
     return null;
   }
 }
 
-// 前台是不是桌面。dumpsys 这一行同时覆盖 AOSP（com.android.launcher3）与 MIUI（com.miui.home）。
-async function foregroundIsLauncher() {
-  try {
-    const out = String(
-      await shell("dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'", SWITCH_CMD_MS)
-    );
-    return /launcher|\.home\//i.test(out);
-  } catch (e) {
-    return false;
-  }
-}
-
-// 在桌面时补一次 HOME：让 launcher 重新走 resume / 重绘图标。
-// 不在桌面时什么都不做 —— 绝不把用户从正在用的界面踢回桌面。
-async function homeIfLauncher() {
-  if (!(await foregroundIsLauncher())) return false;
-  try {
-    await shell("input keyevent 3", SWITCH_CMD_MS);
-    return true;
-  } catch (e) {
-    return false;
-  }
-}
-
 async function setDisplay(on) {
   if (!deviceReady()) return null;
-  const cur = await displayIsOn();
-  if (cur === on) return cur;
-  // ① 主路径：只切显示面板，不睡眠、不锁屏
-  const panel = await panelPower(on);
+  const want = !!on;
+  // 已经是这个状态：不重复下发（连点两下不会把屏幕关掉又被自己点亮）
+  if (panelOn === want) return want;
+  const panel = await panelPower(want);
   if (panel === true) {
-    // 面板切换后前台会被 pause 一轮；在桌面时补一次 HOME，桌面图标正常重绘
-    await homeIfLauncher();
-    return await displayIsOn();
+    if (want) {
+      // 面板已点亮。若关屏期间系统真的睡过去了，补一次 WAKEUP；
+      // 只唤醒，不解锁、不切前台，也不碰 keyguard。
+      const st = await powerState();
+      if (st.awake === false) {
+        try {
+          await shell("input keyevent 224", SWITCH_CMD_MS);
+        } catch (e) {}
+      }
+    }
+    return want;
   }
-  // ② 兜底：没有控制通道（兼容投屏）时才走系统电源事件
-  if (!on) {
+  // 没有控制流（兼容投屏）：退回系统电源事件，状态交回系统判断
+  panelOn = null;
+  const cur = await displayIsOn();
+  if (cur === want) return cur;
+  if (!want) {
     // SLEEP 是"进入睡眠"，幂等；部分 ROM 会拦，拦了就补一次 POWER
     try {
       await shell("input keyevent 223", SWITCH_CMD_MS);
@@ -2590,7 +2585,6 @@ async function setDisplay(on) {
       await shell("input keyevent 224", SWITCH_CMD_MS);
     } catch (e) {}
     if ((await displayIsOn()) !== true) await shell("input keyevent 26", SWITCH_CMD_MS);
-    await homeIfLauncher(); // 睡眠唤醒后同样补一次桌面重绘
   }
   return await displayIsOn();
 }
@@ -2600,8 +2594,13 @@ async function toggleDisplay() {
     say("先连上手机再切换屏幕", "warn");
     return null;
   }
-  const cur = await displayIsOn();
-  const next = cur === null ? false : !cur; // 读不到状态时按"当前亮着"处理，先关
+  // 目标状态：面板通道用过就以本地记录为准（dumpsys 认不出来），否则按系统状态取反
+  let next;
+  if (panelOn !== null) next = !panelOn;
+  else {
+    const st = await powerState();
+    next = st.display === null ? false : !st.display; // 读不到状态时按"当前亮着"处理，先关
+  }
   let got = null;
   try {
     got = await setDisplay(next);
@@ -2617,11 +2616,13 @@ async function toggleDisplay() {
 // 连上手机时对齐一次：只负责"点亮"，不动锁屏状态（等价于原版连上时发的 NORMAL）
 async function ensureDisplayOn() {
   if (!deviceReady()) return null;
-  if ((await displayIsOn()) === true) return true;
+  if (panelOn === true) return true;
+  const st = await powerState();
+  if (st.display === true && st.awake !== false) return true;
   try {
     await setDisplay(true);
   } catch (e) {}
-  return await displayIsOn();
+  return panelOn === true ? true : await displayIsOn();
 }
 
 // 锁屏：只发电源键
@@ -2684,6 +2685,7 @@ async function dropLink(why) {
   try {
     state.linkDown = true;
     state.downDev = pe.device;
+    panelOn = null; // 面板状态跟着设备走：断开/换机后重新判定
     probe("link down: " + why);
     // ① 先停掉扩展自己会反复发命令的后台任务
     state.bg = false;

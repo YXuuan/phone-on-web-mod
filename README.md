@@ -51,7 +51,7 @@
 | 下载回传 | 监听手机目录，**只回传本次连接之后新增的文件**，按大小上限与时间范围过滤 |
 | 文件上行 | `Ctrl+V`（剪贴板是文件）或把文件拖进窗口 → 写入手机；默认 `/sdcard/Download`，文件管理器开着时写它当前目录，写完刷新媒体库 |
 | 文件面板 | 进入浏览器模式时自动收起 File Manager（它真的会挡住画面）；「Toggle Home Bar」**原版默认就是关的**，扩展连碰都不碰，想开随时点侧栏那个按钮。面板右上角上传图标左侧有「刷新」，重读当前目录 |
-| 屏幕 / 锁屏 | 侧栏「Toggle Screen Display」熄灭 / 点亮手机屏幕：走显示面板电源（scrcpy `setScreenPowerMode`），**只关屏幕，不睡眠、不锁屏**，设备保持 Awake，唤醒即回原界面；切换时若前台是桌面，会自动补一次 HOME 让桌面图标重新绘制，不会被留在空白状态。紧随其后的「锁屏」才是真的锁定设备（`KEYCODE_POWER`） |
+| 屏幕 / 锁屏 | 侧栏「Toggle Screen Display」熄灭 / 点亮手机屏幕：走显示面板电源（scrcpy `setScreenPowerMode`），**只关屏幕，不睡眠、不锁屏，也不发 HOME / 返回键** —— 原来停在哪个应用就还在哪儿。开关状态以最后一次真实下发的值为准（面板被单独关掉时 `dumpsys power` 仍报 `ON`），所以可以反复点、随时点亮。紧随其后的「锁屏」才是真的锁定设备（`KEYCODE_POWER`） |
 | 连接状态 | **拔线即断开**：停掉剪贴板 / 下载同步、退出浏览器模式、侧栏按钮全部下线，屏幕 / 锁屏 / 文件操作不再下发；重新插上自动复位。不是靠事件猜，另有 3 秒一次的「设备还在不在」核对兜底 |
 | 界面 | 操作栏统一贴在**屏幕底边**（画面下沿、状态行上方），两种模式同一个位置；画面宽高按**可用空间自适应**（居左 / 居右同一套算法，不出横向滚动条）；设置里可切「居左 / 居右」排布 |
 | 授权 | 电脑侧 ADB 密钥固定并持久化，**同一把密钥只需在手机上授权一次** |
@@ -282,10 +282,11 @@ PhoneOnWeb-1.1.1-mod/
   动作是 `handle(x)`，由原版同一个按钮循环渲染，因此与原生按钮同级并列，`class`、悬停提示、
   tooltip 气泡全部是原版那一套（提示保持英文：`Web Browser` / `Settings`）。
 - **屏幕开关**：关 / 开屏幕走显示面板电源（scrcpy `setScreenPowerMode`，控制流消息 `10 0` / `10 2`）：
-  只切面板，Android 的 wakefulness 仍是 `Awake`，keyguard 不出现，唤醒后停在原界面。面板关闭期间
-  前台会被 pause，桌面 launcher 可能停在未重绘状态，所以切换时若前台是桌面就补一次 `KEYCODE_HOME`
-  （幂等，只让 launcher 重新 resume 重绘）；没有 scrcpy 控制流（兼容投屏）时才退回 `KEYCODE_SLEEP` /
-  `WAKEUP` 兜底。
+  只切面板，wakefulness 仍是 `Awake`，keyguard 不出现，也不碰前台界面（不发 HOME、不发返回键）。
+  关键一点：面板被单独关掉后 PowerManager 并不知道，`dumpsys power` 依旧报 `Display Power: state=ON`，
+  所以**不能拿它判断开关状态** —— 那会让第二次点击又算成"关"，屏幕再也点不亮。开关状态以最后一次
+  真正下发的值为准（`panelOn`，断线时清零），系统电源状态只用于"这期间是否真的睡过去了"和兜底路径：
+  没有 scrcpy 控制流（兼容投屏）时才退回 `KEYCODE_SLEEP` / `WAKEUP`。
 - **Home Bar**：原版 `Phone` 组件里它是 `ref(true)`，所以每次连上都弹出来。这一版直接把它改成
   `ref(false)`（`index.js` 里一行），侧栏的「Toggle Home Bar」按钮照旧可以开/关。
 - **画面尺寸自适应**：原版把竖屏画面钉死在 320px、横屏高度钉死 480px，窗口一变就溢。
@@ -361,6 +362,14 @@ PhoneOnWeb-1.1.1-mod/
 
 ## 版本记录
 
+- `1.7.1` — 两项修正：
+  ① **「锁屏」的悬停提示改英文**：`锁屏（向手机发送电源键）` → `Lock Screen`，与侧栏其余按钮一致
+  （按钮本身仍是「只发电源键」）。
+  ② **「Toggle Screen Display」修好来回切换**：1.7.0 用 `KEYCODE_HOME` 让桌面重绘，实际效果是
+  "一关屏就被拽回桌面"，而且面板关掉后 `dumpsys power` 仍报 `state=ON`，第二次点击又算成"关"，
+  屏幕再也点不亮。现在：**不发 HOME、不发返回键**（原来停在哪个应用就还在哪儿），开关状态以最后
+  一次真实下发的值为准（`panelOn`，断线清零），第二次点击必定发 `10 2` 把屏点亮；只有在关屏
+  期间系统真的睡过去时才补一次 `KEYCODE_WAKEUP`（只唤醒，不解锁、不切前台）。
 - `1.7.0` — 两项：
   ① **侧栏两个按钮并入原版按钮列**：删掉 `<div id="wvb-side">` 容器，「网页浏览」「设置」改为
   `index.js` 里 `ae` 数组末尾的两项，与原生 6 个按钮**同级并列**。图标是 svg 函数组件、动作是
@@ -368,10 +377,9 @@ PhoneOnWeb-1.1.1-mod/
   （`Web Browser` / `Settings`）；扩展侧只保留 `window.__wvbSide` 动作出口与选中态同步，不再搬节点，
   也不再有 `[data-wvb-btn]` 那一套复制样式。
   ② **「Toggle Screen Display」恢复"只关屏幕"**：改回显示面板电源（scrcpy `setScreenPowerMode`，
-  `10 0` / `10 2`），不睡眠、不锁屏、wakefulness 保持 `Awake`，唤醒即回原界面；顺手修掉原版导致
-  桌面图标消失的问题 —— 面板切换时若前台是桌面，补一次 `KEYCODE_HOME` 让 launcher 重新 resume
-  重绘（幂等，不重启、不清数据），并去掉原版 `if(!this.client) return` 的提前返回，兼容投屏下也能
-  关屏（只有完全没有控制流时才退回 `KEYCODE_SLEEP` / `WAKEUP` 兜底）。
+  `10 0` / `10 2`），不睡眠、不锁屏、wakefulness 保持 `Awake`；并去掉原版 `if(!this.client) return`
+  的提前返回，兼容投屏下也能关屏（只有完全没有控制流时才退回 `KEYCODE_SLEEP` / `WAKEUP` 兜底）。
+  （这一版曾用 `KEYCODE_HOME` 处理桌面重绘，`1.7.1` 已去掉并改用本地状态判定。）
 - `1.6.9` — 四项：
   ① **「Toggle Screen Display」的副作用**：原实现发 scrcpy 的 `setScreenPowerMode`（只关面板），
   系统仍认为屏幕是亮的。MIUI 这类 ROM 的桌面会停在半状态 —— 图标全部消失、最近任务点不动，

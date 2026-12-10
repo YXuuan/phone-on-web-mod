@@ -1461,8 +1461,6 @@ function bindChrome() {
   window.__wvbSide = {
     browser: () => setOpen(!state.target),
     settings: () => openSettings(),
-    pending: () => switchBusy,
-    opened: () => state.open === true,
   };
 }
 
